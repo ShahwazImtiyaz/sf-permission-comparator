@@ -13,6 +13,7 @@ export default function FieldPermsTab({ users, datas }) {
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [objectSearch, setObjectSearch] = useState('');
 
   useEffect(() => { loadObjects(); }, []);
 
@@ -91,17 +92,34 @@ export default function FieldPermsTab({ users, datas }) {
           <div className="sidebar-header">
             {loadingObjects ? 'Loading...' : `Objects (${objects?.length ?? 0})`}
           </div>
+          <div className="object-search-wrap">
+            <input
+              className="object-search-input"
+              placeholder="Search objects…"
+              value={objectSearch}
+              onChange={e => setObjectSearch(e.target.value)}
+              disabled={loadingObjects}
+            />
+            {objectSearch && (
+              <button className="object-search-clear" onClick={() => setObjectSearch('')} title="Clear">×</button>
+            )}
+          </div>
           <div className="object-list">
             {loadingObjects && <div className="object-item" style={{ color: 'var(--text-light)' }}>Loading...</div>}
-            {objects?.map(obj => (
-              <div
-                key={obj}
-                className={`object-item ${selectedObj === obj ? 'selected' : ''}`}
-                onClick={() => loadFields(obj)}
-              >
-                {obj}
-              </div>
-            ))}
+            {objects
+              ?.filter(obj => !objectSearch || obj.toLowerCase().includes(objectSearch.toLowerCase()))
+              .map(obj => (
+                <div
+                  key={obj}
+                  className={`object-item ${selectedObj === obj ? 'selected' : ''}`}
+                  onClick={() => loadFields(obj)}
+                >
+                  {obj}
+                </div>
+              ))}
+            {objects && objectSearch && objects.filter(o => o.toLowerCase().includes(objectSearch.toLowerCase())).length === 0 && (
+              <div className="object-item" style={{ color: 'var(--text-light)', fontStyle: 'italic' }}>No matches</div>
+            )}
           </div>
         </div>
 

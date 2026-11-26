@@ -4,19 +4,30 @@
 
 const { execFileSync } = require('child_process');
 const { createDecipheriv, pbkdf2Sync } = require('crypto');
-const { existsSync, mkdtempSync, copyFileSync, rmSync, readdirSync, writeFileSync } = require('fs');
+const { existsSync, mkdtempSync, copyFileSync, rmSync, readdirSync } = require('fs');
 const { homedir, tmpdir } = require('os');
 const { join, basename } = require('path');
+
+// Track all temp dirs so we can clean up on process exit (SIGTERM/exit — not SIGKILL).
+const _activeTempDirs = new Set();
+function cleanupTempDirs() {
+  for (const d of _activeTempDirs) { try { rmSync(d, { recursive: true, force: true }); } catch {} }
+  _activeTempDirs.clear();
+}
+process.on('exit', cleanupTempDirs);
+process.on('SIGTERM', () => { cleanupTempDirs(); process.exit(0); });
+process.on('SIGINT', () => { cleanupTempDirs(); process.exit(0); });
 
 const CHROME_DIR = join(homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
 
 let cachedKey = null;
 let cachedKeyTime = 0;
-const KEY_TTL_MS = 60 * 60 * 1000; // re-derive after 1 hour so stale keys are not used indefinitely
+const KEY_TTL_MS = 60 * 60 * 1000; // re-derive after 1 hour
 
 function getAesKey() {
   const now = Date.now();
   if (cachedKey && (now - cachedKeyTime) < KEY_TTL_MS) return cachedKey;
+  if (cachedKey) cachedKey.fill(0); // zero previous key before replacing
   const pw = execFileSync('security', [
     'find-generic-password', '-w', '-s', 'Chrome Safe Storage', '-a', 'Chrome',
   ]).toString().trim();
@@ -59,6 +70,7 @@ function profileDirs() {
 function readSidCookies(profileDir) {
   const src = join(profileDir, 'Cookies');
   const tmpDir = mkdtempSync(join(tmpdir(), 'sfpc-cookies-'));
+  _activeTempDirs.add(tmpDir);
   const tmp = join(tmpDir, 'Cookies');
   copyFileSync(src, tmp);
   for (const ext of ['-wal', '-shm']) {
@@ -80,6 +92,7 @@ function readSidCookies(profileDir) {
     }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+    _activeTempDirs.delete(tmpDir);
   }
   return rows;
 }
@@ -97,7 +110,9 @@ function hostToApiHost(hostKey) {
 
 function getOpenChromeTabUrls() {
   try {
-    const script = [
+    // Don't let AppleScript launch Chrome just to list tabs: no Chrome running => no filter.
+    try { execFileSync('pgrep', ['-x', 'Google Chrome'], { stdio: 'ignore' }); } catch { return null; }
+    const lines = [
       'tell application "Google Chrome"',
       '  set o to ""',
       '  repeat with w in windows',
@@ -107,10 +122,9 @@ function getOpenChromeTabUrls() {
       '  end repeat',
       '  return o',
       'end tell',
-    ].join('\n');
-    const scriptPath = join(tmpdir(), '.sfpc-tabs.applescript');
-    writeFileSync(scriptPath, script);
-    const out = execFileSync('osascript', [scriptPath], { encoding: 'utf8', timeout: 5000 });
+    ];
+    // Passed inline via -e: no temp script file on disk to race or symlink-swap.
+    const out = execFileSync('osascript', lines.flatMap(l => ['-e', l]), { encoding: 'utf8', timeout: 5000 });
     return out.trim().split('\n').filter(Boolean);
   } catch {
     return null; // null = couldn't read tabs; fall back to all cookie sessions
@@ -148,16 +162,13 @@ function detectOrgSessions() {
   let sessions = [...byHost.values()].sort((a, b) => (b.lastAccess || 0) - (a.lastAccess || 0));
 
   // Filter to only orgs with an open Chrome tab.
-  // Check both the full apiHost (.my.salesforce.com) AND the label prefix so that
-  // Lightning Experience tabs (.lightning.force.com), setup tabs (.salesforce-setup.com),
-  // and other Salesforce domain variants are all matched correctly.
   const tabUrls = getOpenChromeTabUrls();
   if (tabUrls !== null && tabUrls.length > 0) {
     const lowered = tabUrls.map(u => u.toLowerCase());
     sessions = sessions.filter(s =>
       lowered.some(url =>
-        url.includes(s.apiHost) ||      // matches .my.salesforce.com tabs directly
-        url.includes(`${s.label}.`)     // matches .lightning.force.com, -setup.com, etc.
+        url.includes(s.apiHost) ||
+        url.includes(`${s.label}.`)
       )
     );
   }

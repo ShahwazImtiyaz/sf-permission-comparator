@@ -280,21 +280,14 @@ function OrgSwitcher({ orgDomain, onSwitch }) {
   const ref = useRef(null);
 
   async function loadOrgs() {
-    // Chrome orgs are fast — show them immediately without waiting for slow SFDX validation.
+    // Only show Chrome orgs — these are the sessions currently open in the browser.
+    // If Chrome detection is unavailable (no Full Disk Access), show nothing rather than
+    // showing all saved SFDX orgs, which would include stale/irrelevant sessions.
     try {
       const r = await fetch('/api/chrome-orgs');
       const val = await r.json();
       const chromeOrgs = Array.isArray(val) ? val : (Array.isArray(val?.orgs) ? val.orgs : []);
-      if (chromeOrgs.length > 0) {
-        setOrgs(chromeOrgs);
-        return;
-      }
-    } catch {}
-    // Fall back to SFDX orgs (slower — validates each token).
-    try {
-      const r = await fetch('/api/orgs');
-      const val = await r.json();
-      if (Array.isArray(val)) setOrgs(val.map(o => ({ ...o, source: 'sfdx', id: o.username })));
+      setOrgs(chromeOrgs);
     } catch {}
   }
 
@@ -318,6 +311,7 @@ function OrgSwitcher({ orgDomain, onSwitch }) {
       const { accessToken, instanceUrl } = await loadOrgSession(org);
       setSession(accessToken, instanceUrl);
       localStorage.setItem('sf_last_org_id', org.id);
+      localStorage.setItem('sf_last_org_ts', String(Date.now()));
       try { const info = await fetchOrgInfo(); if (info?.Name) setOrgName(info.Name); } catch {}
       onSwitch();
     } catch (e) {
@@ -480,6 +474,7 @@ export default function CompareView({ onLogout }) {
           )}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <span className="topbar-credit">crafted by <strong>Shahwaz</strong></span>
           <button className="btn-ghost" title="Refresh" onClick={() => window.location.reload()}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M23 4v6h-6"/><path d="M1 20v-6h6"/>

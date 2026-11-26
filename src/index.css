@@ -254,6 +254,27 @@ input[type="text"]:focus, select:focus {
   background: rgba(255,255,255,.12);
 }
 
+.topbar-credit {
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: .3px;
+  background: linear-gradient(90deg, rgba(255,255,255,.35) 0%, rgba(140,180,255,.8) 50%, rgba(255,255,255,.35) 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  animation: shimmer-credit 4s linear infinite;
+  margin-right: 4px;
+}
+.topbar-credit strong {
+  font-weight: 700;
+  letter-spacing: -.1px;
+}
+@keyframes shimmer-credit {
+  0%   { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+
 .org-name-badge {
   display: inline-flex;
   align-items: center;
@@ -1296,7 +1317,40 @@ tr.diff:hover td { background: rgba(244,63,94,.1); }
   border-bottom: 1px solid var(--slate-2);
 }
 
-.object-list { overflow-y: auto; max-height: 480px; }
+.object-search-wrap {
+  position: relative;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--slate-2);
+  background: var(--slate-0);
+}
+.object-search-input {
+  width: 100%;
+  padding: 5px 24px 5px 8px;
+  font-size: 12px;
+  border: 1px solid var(--slate-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+  box-sizing: border-box;
+}
+.object-search-input:focus { border-color: var(--blue); }
+.object-search-clear {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--text-3);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.object-search-clear:hover { color: var(--text); }
+
+.object-list { overflow-y: auto; max-height: 440px; }
 
 .object-item {
   padding: 8px 14px;
@@ -1580,6 +1634,13 @@ tr.diff:hover td { background: rgba(244,63,94,.1); }
 }
 .agent-send:disabled { opacity: 0.4; cursor: not-allowed; }
 .agent-send:not(:disabled):hover { background: #1d3faa; }
+
+.agent-help-link {
+  color: #93c5fd;
+  text-decoration: underline;
+  word-break: break-all;
+}
+.agent-help-link:hover { color: #bfdbfe; }
 
 @media (max-width: 640px) {
   .agent-drawer { width: calc(100vw - 32px); right: 16px; bottom: 80px; }

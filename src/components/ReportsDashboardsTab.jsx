@@ -8,6 +8,7 @@ const ACCESS_BADGE = {
   Manage: { bg: 'rgba(124,58,237,.1)', color: '#6D28D9', label: 'Manage' },
   Edit:   { bg: 'rgba(37,99,235,.1)',  color: '#1D4ED8', label: 'Edit' },
   View:   { bg: 'rgba(5,150,105,.1)',  color: '#047857', label: 'View' },
+  Unknown: { bg: 'rgba(100,116,139,.12)', color: '#475569', label: 'Unknown' },
 };
 
 function AccessPill({ level }) {
@@ -39,6 +40,7 @@ export default function ReportsDashboardsTab({ users, datas, onDiffCount }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [warnings, setWarnings] = useState([]);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
@@ -114,6 +116,7 @@ export default function ReportsDashboardsTab({ users, datas, onDiffCount }) {
     try {
       const accessLists = await Promise.all(users.map(u => getFolderAccess(u.Id)));
       setState(accessLists);
+      setWarnings([...new Set(accessLists.flatMap(l => l.warnings || []))]);
       const allFolderIds = new Set(accessLists.flatMap(list => list.map(f => f.Id)));
       let diff = 0;
       for (const id of allFolderIds) {
@@ -187,7 +190,7 @@ export default function ReportsDashboardsTab({ users, datas, onDiffCount }) {
   const counts = {
     all: allRows.length,
     diff: allRows.filter(r => isDiff(r.levels)).length,
-    shared: allRows.filter(r => !isDiff(r.levels) && r.levels.some(l => l !== 'None')).length,
+    shared: allRows.filter(r => !isDiff(r.levels) && r.levels.some(l => l !== 'None' && l !== 'Unknown')).length,
   };
 
   const types = ['All', ...new Set(allRows.map(r => r.type))];
@@ -228,6 +231,14 @@ export default function ReportsDashboardsTab({ users, datas, onDiffCount }) {
 
   return (
     <div className="tab-content">
+      {warnings.length > 0 && (
+        <div className="error-banner" style={{ marginBottom: 8 }}>
+          {warnings.some(w => w.startsWith('Folder sharing:'))
+            ? 'This org does not expose folder sharing (FolderShare) through the API, so explicit View / Edit / Manage shares cannot be read. Folders show "Unknown" unless a system permission (Manage Reports/Dashboards in Public Folders, Modify All Data) grants Manage. '
+            : 'Some folder access data could not be loaded, so a "—" below may not mean "no access". '}
+          Details: {warnings.join(' · ')}
+        </div>
+      )}
       <div className="filter-bar-row" style={{ marginBottom: 8 }}>
         <div className="filter-toggle-group" style={{ padding: '3px', gap: 2 }}>
           {types.map(t => (

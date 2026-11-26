@@ -2,7 +2,7 @@
 
 A local desktop tool for Salesforce admins to compare permissions, profiles, and permission sets across users — side by side.
 
-No data leaves your machine. The app runs entirely on `localhost` and reads directly from your existing Salesforce CLI session or Chrome login.
+The app runs entirely on `localhost` (loopback only) and reads directly from your existing Salesforce CLI session or Chrome login. The only data that leaves your machine is what you send to the optional **Ask Me** assistant: it passes the permission data currently loaded in the UI (user names, profiles, permission-set names, flags) plus your question to Claude through your locally installed `claude` CLI.
 
 ---
 
@@ -76,11 +76,11 @@ The app opens at `http://localhost:3000`.
 For development with hot reload:
 
 ```bash
-# Terminal 1 — backend
-node server.js
+# Terminal 1 — backend (sets SFPC_DEV=1 so the vite dev server on :5173 is allowed)
+npm run dev:server
 
 # Terminal 2 — frontend dev server
-npm run dev
+npm run dev:ui
 ```
 
 ---

@@ -55,10 +55,20 @@ chmod +x sf-compare-mac 2>/dev/null
 PORT_FILE="/tmp/.sfpc.port"
 
 # Kill any previous instance using the saved port
-if [ -f "$PORT_FILE" ]; then
-  OLD_PORT="$(cat "$PORT_FILE")"
-  lsof -ti:"\${OLD_PORT}" | xargs kill -9 2>/dev/null
-  sleep 0.3
+if [ -f "$PORT_FILE" ] && [ ! -L "$PORT_FILE" ]; then
+  OLD_PORT="$(head -c 6 "$PORT_FILE" 2>/dev/null)"
+  case "$OLD_PORT" in
+    ''|*[!0-9]*) ;;
+    *)
+      # Only stop a process that is really this app (never kill by port number alone)
+      for OLD_PID in $(lsof -ti:"$OLD_PORT" -sTCP:LISTEN 2>/dev/null); do
+        case "$(ps -p "$OLD_PID" -o command= 2>/dev/null)" in *sf-compare*|*SF-Permission*) kill "$OLD_PID" 2>/dev/null ;; esac
+      done
+      sleep 0.5
+      for OLD_PID in $(lsof -ti:"$OLD_PORT" -sTCP:LISTEN 2>/dev/null); do
+        case "$(ps -p "$OLD_PID" -o command= 2>/dev/null)" in *sf-compare*|*SF-Permission*) kill -9 "$OLD_PID" 2>/dev/null ;; esac
+      done ;;
+  esac
 fi
 rm -f "$PORT_FILE"
 
@@ -109,10 +119,20 @@ chmod +x sf-compare-mac-x64 2>/dev/null
 
 PORT_FILE="/tmp/.sfpc.port"
 
-if [ -f "$PORT_FILE" ]; then
-  OLD_PORT="$(cat "$PORT_FILE")"
-  lsof -ti:"\${OLD_PORT}" | xargs kill -9 2>/dev/null
-  sleep 0.3
+if [ -f "$PORT_FILE" ] && [ ! -L "$PORT_FILE" ]; then
+  OLD_PORT="$(head -c 6 "$PORT_FILE" 2>/dev/null)"
+  case "$OLD_PORT" in
+    ''|*[!0-9]*) ;;
+    *)
+      # Only stop a process that is really this app (never kill by port number alone)
+      for OLD_PID in $(lsof -ti:"$OLD_PORT" -sTCP:LISTEN 2>/dev/null); do
+        case "$(ps -p "$OLD_PID" -o command= 2>/dev/null)" in *sf-compare*|*SF-Permission*) kill "$OLD_PID" 2>/dev/null ;; esac
+      done
+      sleep 0.5
+      for OLD_PID in $(lsof -ti:"$OLD_PORT" -sTCP:LISTEN 2>/dev/null); do
+        case "$(ps -p "$OLD_PID" -o command= 2>/dev/null)" in *sf-compare*|*SF-Permission*) kill -9 "$OLD_PID" 2>/dev/null ;; esac
+      done ;;
+  esac
 fi
 rm -f "$PORT_FILE"
 

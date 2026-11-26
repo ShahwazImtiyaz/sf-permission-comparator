@@ -1,11 +1,20 @@
 import { useState, useRef, useEffect } from 'react';
 import { getFieldPermissions, getObjectPermissions } from '../lib/salesforce';
 
-const SUGGESTIONS = [
+const SUGGESTIONS_WITH_DATA = [
   'Which user has more permissions?',
-  'Who can edit Accounts?',
   'What permission sets does each user have?',
+  'Who can edit Accounts?',
   'Who has system admin permissions?',
+];
+
+const SUGGESTIONS_GENERAL = [
+  'What is a Permission Set and how is it different from a Profile?',
+  'What is a Permission Set Group?',
+  'What does Modify All Data permission do?',
+  'What is Field-Level Security and how does it work?',
+  'What does the API Enabled permission allow?',
+  'How does Salesforce decide the most permissive access for a user?',
 ];
 
 // Well-known Salesforce object API names for fuzzy matching from natural language
@@ -79,12 +88,21 @@ function buildBaseContext(users, datas, kws) {
         }
       }
     }
+    // Keep all permission sets including duplicates by label — use ID to deduplicate by identity, not name.
+    const allPermSetEntries = allPermSets.map(p => ({
+      id: p.PermissionSetId,
+      label: p.PermissionSet.Label || p.PermissionSet.Name,
+    }));
+    const seenIds = new Set();
+    const uniquePermSets = allPermSetEntries.filter(e => { if (seenIds.has(e.id)) return false; seenIds.add(e.id); return true; });
     const result = { name: u.Name, profile: u.Profile?.Name };
-    if (permSetLabels.length) result.matchingPermissionSets = [...new Set(permSetLabels)];
-    if (sysPerms.length) result.matchingSystemPermissions = [...new Set(sysPerms)];
-    if (!result.matchingPermissionSets && !result.matchingSystemPermissions) {
-      result.totalPermissionSets = allPermSets.length;
+    if (kws.length && permSetLabels.length) {
+      result.matchingPermissionSets = [...new Set(permSetLabels)];
+    } else {
+      result.permissionSets = uniquePermSets.map(e => e.label);
+      result.permissionSetCount = uniquePermSets.length;
     }
+    if (sysPerms.length) result.matchingSystemPermissions = [...new Set(sysPerms)];
     return result;
   });
 }
@@ -159,6 +177,25 @@ async function buildContext(users, datas, prompt = '') {
   return buildBaseContext(users, datas, kws);
 }
 
+// Renders agent text with URLs turned into clickable links (help.salesforce.com only).
+function AgentText({ text }) {
+  const SF_HELP_RE = /(https:\/\/help\.salesforce\.com\/[^\s<"']+)/g;
+  const parts = text.split(SF_HELP_RE);
+  return (
+    <span>
+      {parts.map((part, i) => {
+        if (!/^https:\/\/help\.salesforce\.com\//.test(part)) return part;
+        const label = part.includes('/search#') ? 'Search Salesforce Help' : 'Salesforce Help Article';
+        return (
+          <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="agent-help-link">
+            {label}
+          </a>
+        );
+      })}
+    </span>
+  );
+}
+
 export default function AgentChat({ users, datas }) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([]);
@@ -190,7 +227,7 @@ export default function AgentChat({ users, datas }) {
       const context = await buildContext(users, datas, q);
       const resp = await fetch('/api/agent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ prompt: q, context }),
       });
       const data = await resp.json();
@@ -248,13 +285,11 @@ export default function AgentChat({ users, datas }) {
                 {!hasData && (
                   <div className="agent-empty-hint">Load users first using Show Permissions, then ask questions about them.</div>
                 )}
-                {hasData && (
-                  <div className="agent-suggestions">
-                    {SUGGESTIONS.map(s => (
-                      <button key={s} className="agent-suggestion" onClick={() => send(s)}>{s}</button>
-                    ))}
-                  </div>
-                )}
+                <div className="agent-suggestions">
+                  {(hasData ? SUGGESTIONS_WITH_DATA : SUGGESTIONS_GENERAL).map(s => (
+                    <button key={s} className="agent-suggestion" onClick={() => send(s)}>{s}</button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -269,7 +304,9 @@ export default function AgentChat({ users, datas }) {
                     <code>ANTHROPIC_API_KEY=sk-ant-... node server.cjs</code>
                   </div>
                 ) : (
-                  <div className={`agent-msg-bubble ${m.error ? 'agent-msg-error' : ''}`}>{m.text}</div>
+                  <div className={`agent-msg-bubble ${m.error ? 'agent-msg-error' : ''}`}>
+                    {m.role === 'agent' && !m.error ? <AgentText text={m.text} /> : m.text}
+                  </div>
                 )}
               </div>
             ))}

@@ -82,18 +82,28 @@ export default function App() {
       }
       if (!allOrgs.length) { setAutoConnecting(false); return; }
 
-      const lastId = localStorage.getItem('sf_last_org_id');
+      const lastTs = Number(localStorage.getItem('sf_last_org_ts') || '0');
+      const lastId = (Date.now() - lastTs < 86_400_000) ? localStorage.getItem('sf_last_org_id') : null;
       const chromeOrgs = allOrgs.filter(o => o.source === 'chrome');
 
-      // For Chrome orgs: always auto-connect — never show picker.
-      // Priority: last-used Chrome org → most recently opened Chrome tab (last in list).
-      // For SFDX-only: require explicit pick if multiple.
+      // Extract subdomain for cross-source matching: Chrome stores apiHost, SFDX stores username.
+      // Both share the same instance subdomain so we can match across sources.
+      function orgDomain(org) {
+        return (org.instanceUrl || '').replace('https://', '').replace(/\.my\.salesforce\.com.*/, '').replace(/\.salesforce\.com.*/, '').toLowerCase();
+      }
+      const lastDomain = lastId ? lastId.replace(/\.my\.salesforce\.com.*/, '').replace(/\.salesforce\.com.*/, '').toLowerCase() : null;
+
+      // For Chrome orgs: always auto-connect to the most recently accessed org.
+      // chromeOrgs[0] = most recently active (sorted by lastAccessMs desc in detectOrgSessions).
+      // For SFDX-only: auto-connect if we can match the last-used org by id or domain.
       let target = null;
       if (chromeOrgs.length > 0) {
-        // chromeOrgs[0] = most recently accessed (sorted by lastAccess desc in detectOrgSessions)
-        target = (lastId && chromeOrgs.find(o => o.id === lastId)) || chromeOrgs[0];
+        target = chromeOrgs[0];
       } else {
-        target = (lastId && allOrgs.find(o => o.id === lastId)) || (allOrgs.length === 1 ? allOrgs[0] : null);
+        target =
+          (lastId && allOrgs.find(o => o.id === lastId)) ||
+          (lastDomain && allOrgs.find(o => orgDomain(o) === lastDomain)) ||
+          (allOrgs.length === 1 ? allOrgs[0] : null);
       }
 
       if (!target) {
@@ -106,6 +116,7 @@ export default function App() {
       setSession(accessToken, instanceUrl);
 
       localStorage.setItem('sf_last_org_id', target.id);
+      localStorage.setItem('sf_last_org_ts', String(Date.now()));
       // Set authed immediately — fetchOrgInfo updates the name in the background.
       // If the session is already expired, fall back to the login screen.
       setAuthed(true);

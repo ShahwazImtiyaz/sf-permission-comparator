@@ -27,19 +27,30 @@ export default function Login({ onSuccess, initialError }) {
         const lastTs = Number(localStorage.getItem('sf_last_org_ts') || '0');
         const lastId = (Date.now() - lastTs < 86_400_000) ? localStorage.getItem('sf_last_org_id') : null;
         const chromeOrgs = data.filter(o => o.source === 'chrome');
-        // Most recent Chrome tab (last in list) or last-used org
+
+        function orgDomain(org) {
+          return (org.instanceUrl || '').replace('https://', '').replace(/\.my\.salesforce\.com.*/, '').replace(/\.salesforce\.com.*/, '').toLowerCase();
+        }
+        const lastDomain = lastId ? lastId.replace(/\.my\.salesforce\.com.*/, '').replace(/\.salesforce\.com.*/, '').toLowerCase() : null;
+
+        // Most recently accessed Chrome org takes priority — chromeOrgs[0] is sorted by lastAccessMs desc.
+        // Fall back to last-used org (by id or domain) only when no Chrome orgs are available.
         const preselect =
-          (lastId && data.find(o => o.id === lastId)) ||
           (chromeOrgs.length > 0 ? chromeOrgs[0] : null) ||
+          (lastId && data.find(o => o.id === lastId)) ||
+          (lastDomain && data.find(o => orgDomain(o) === lastDomain)) ||
           (data.length === 1 ? data[0] : null);
         if (preselect) {
           setSelected(preselect);
-          // Auto-connect for Chrome orgs without requiring a click
-          if (preselect.source === 'chrome') connectOrg(preselect);
+          // Keep loadingOrgs true so picker never flashes during auto-connect
+          if (preselect.source === 'chrome' || (lastDomain && orgDomain(preselect) === lastDomain)) {
+            connectOrg(preselect);
+            return; // connectOrg will call setLoadingOrgs(false) on failure
+          }
         }
+        setLoadingOrgs(false);
       })
-      .catch(e => { setChromeError(e.chromeError || null); setOrgs([]); })
-      .finally(() => setLoadingOrgs(false));
+      .catch(e => { setChromeError(e.chromeError || null); setOrgs([]); setLoadingOrgs(false); });
   }
 
   async function connectOrg(org) {
@@ -55,6 +66,7 @@ export default function Login({ onSuccess, initialError }) {
     } catch (e) {
       setError(e.message);
       setConnecting(false);
+      setLoadingOrgs(false);
     }
   }
 

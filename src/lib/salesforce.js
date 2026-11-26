@@ -2,6 +2,12 @@ function isSalesforceId(id) {
   return typeof id === 'string' && /^[a-zA-Z0-9]{15,18}$/.test(id);
 }
 
+// Validates Salesforce API names (object types, field names) before SOQL interpolation.
+// Prevents FROM-clause and WHERE-clause injection via API-response data.
+function isSafeApiName(name) {
+  return typeof name === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,79}$/.test(name);
+}
+
 export function getSession() {
   return {
     token: sessionStorage.getItem('sf_access_token'),
@@ -80,7 +86,9 @@ export async function loadOrgSession(org) {
   if (typeof org === 'string') org = { id: org, source: 'sfdx', username: org };
 
   if (org.source === 'chrome') {
-    const res = await fetch(`/api/chrome-session?apiHost=${encodeURIComponent(org.id)}`);
+    const res = await fetch(`/api/chrome-session?apiHost=${encodeURIComponent(org.id)}`, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not load Chrome session');
     return data;
@@ -88,7 +96,7 @@ export async function loadOrgSession(org) {
 
   const res = await fetch('/api/org-session', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
     body: JSON.stringify({ username: org.username || org.id }),
   });
   const data = await res.json();
@@ -149,6 +157,7 @@ function soslEscape(term) {
 export async function searchUsers(term, signal) {
   const { token, instanceUrl } = getSession();
   if (!token) throw new Error('Not authenticated');
+  if (typeof term !== 'string' || term.length > 200) throw new Error('Invalid search term');
 
   // NAME FIELDS is much faster for name queries; use ALL FIELDS only when searching by email/username
   const scope = term.includes('@') ? 'ALL FIELDS' : 'NAME FIELDS';
@@ -194,7 +203,7 @@ export async function getObjectPermissions(permSetIds) {
   const CHUNK = 200;
   const chunks = [];
   for (let i = 0; i < permSetIds.length; i += CHUNK)
-    chunks.push(permSetIds.slice(i, i + CHUNK).map(id => `'${id}'`).join(','));
+    chunks.push(permSetIds.slice(i, i + CHUNK).filter(isSalesforceId).map(id => `'${id}'`).join(','));
   const results = await Promise.all(chunks.map(ids =>
     soql(
       `SELECT ParentId, SobjectType, PermissionsRead, PermissionsCreate, PermissionsEdit, ` +
@@ -225,7 +234,7 @@ export async function getSystemPermissions(permSetIds, fields) {
   const F_BATCH = 100;
   const idChunks = [];
   for (let i = 0; i < permSetIds.length; i += ID_CHUNK)
-    idChunks.push(permSetIds.slice(i, i + ID_CHUNK).map(id => `'${id}'`).join(','));
+    idChunks.push(permSetIds.slice(i, i + ID_CHUNK).filter(isSalesforceId).map(id => `'${id}'`).join(','));
   const fieldBatches = [];
   for (let i = 0; i < psFields.length; i += F_BATCH)
     fieldBatches.push(psFields.slice(i, i + F_BATCH));
@@ -268,11 +277,12 @@ export async function getProfilePermissions(profileId, fields) {
 // ── Field permissions ─────────────────────────────────────────────────────────
 export async function getFieldPermissions(permSetIds, sobjectType) {
   if (!permSetIds.length) return [];
+  if (!isSafeApiName(sobjectType)) throw new Error('Invalid sobjectType');
   const CHUNK = 200;
   const chunks = [];
   for (let i = 0; i < permSetIds.length; i += CHUNK)
-    chunks.push(permSetIds.slice(i, i + CHUNK).map(id => `'${id}'`).join(','));
-  const results = await Promise.all(chunks.map(ids =>
+    chunks.push(permSetIds.slice(i, i + CHUNK).filter(isSalesforceId).map(id => `'${id}'`).join(','));
+  const results = await Promise.all(chunks.filter(c => c).map(ids =>
     soql(
       `SELECT Field, PermissionsRead, PermissionsEdit, ParentId ` +
       `FROM FieldPermissions WHERE ParentId IN (${ids}) AND SobjectType = '${sobjectType}' ` +
@@ -287,12 +297,13 @@ export async function getFieldObjects(permSetIds) {
   const CHUNK = 200;
   const chunks = [];
   for (let i = 0; i < permSetIds.length; i += CHUNK)
-    chunks.push(permSetIds.slice(i, i + CHUNK).map(id => `'${id}'`).join(','));
+    chunks.push(permSetIds.slice(i, i + CHUNK).filter(isSalesforceId).map(id => `'${id}'`).join(','));
   // GROUP BY returns one row per type — avoids pulling thousands of raw FieldPermissions records
-  const results = await Promise.all(chunks.map(ids =>
+  const results = await Promise.all(chunks.filter(c => c).map(ids =>
     soql(`SELECT SobjectType FROM FieldPermissions WHERE ParentId IN (${ids}) GROUP BY SobjectType`)
   ));
-  return [...new Set(results.flat().map(r => r.SobjectType))].sort();
+  // Filter returned API names before they're ever used in a subsequent query
+  return [...new Set(results.flat().map(r => r.SobjectType).filter(isSafeApiName))].sort();
 }
 
 // ── App & class access (SetupEntityAccess) ────────────────────────────────────
@@ -302,7 +313,7 @@ export async function getApexClassAccess(permSetIds) {
   const CHUNK = 200;
   const chunks = [];
   for (let i = 0; i < permSetIds.length; i += CHUNK)
-    chunks.push(permSetIds.slice(i, i + CHUNK).map(id => `'${id}'`).join(','));
+    chunks.push(permSetIds.slice(i, i + CHUNK).filter(isSalesforceId).map(id => `'${id}'`).join(','));
   const results = await Promise.all(chunks.map(ids =>
     soql(`SELECT SetupEntityId, SetupEntityType FROM SetupEntityAccess WHERE ParentId IN (${ids})`)
   ));
@@ -315,7 +326,7 @@ export async function hasBlankApexAccess(permSetIds) {
   const CHUNK = 200;
   const chunks = [];
   for (let i = 0; i < permSetIds.length; i += CHUNK)
-    chunks.push(permSetIds.slice(i, i + CHUNK).map(id => `'${id}'`).join(','));
+    chunks.push(permSetIds.slice(i, i + CHUNK).filter(isSalesforceId).map(id => `'${id}'`).join(','));
   const results = await Promise.all(chunks.map(ids =>
     soql(`SELECT Id FROM PermissionSet WHERE Id IN (${ids}) AND PermissionsModifyAllData = true`)
   ));
@@ -324,6 +335,7 @@ export async function hasBlankApexAccess(permSetIds) {
 
 // Returns { ids: [15-char, ...], nameMap: {id: name} } for ALL records of a type in the org
 export async function getAllEntities(sobjectType) {
+  if (!isSafeApiName(sobjectType)) throw new Error('Invalid sobjectType');
   const nameField = sobjectType === 'CustomPermission' ? 'DeveloperName' : 'Name';
   const records = await soql(`SELECT Id, ${nameField} FROM ${sobjectType} ORDER BY ${nameField}`);
   const ids = [];
@@ -340,6 +352,7 @@ export async function getAllEntities(sobjectType) {
 
 export async function getEntityNames(ids, sobjectType) {
   if (!ids.length) return {};
+  if (!isSafeApiName(sobjectType)) throw new Error('Invalid sobjectType');
   const nameField = sobjectType === 'CustomPermission' ? 'DeveloperName' : 'Name';
   const map = {};
   const CHUNK = 500; // SOQL WHERE IN limit
@@ -364,7 +377,8 @@ export async function getEntityNames(ids, sobjectType) {
 // ── Tab settings ──────────────────────────────────────────────────────────────
 export async function getTabSettings(permSetIds) {
   if (!permSetIds.length) return [];
-  const ids = permSetIds.map(id => `'${id}'`).join(',');
+  const ids = permSetIds.filter(isSalesforceId).map(id => `'${id}'`).join(',');
+  if (!ids) return [];
   return soql(
     `SELECT Name, Visibility, ParentId FROM PermissionSetTabSetting WHERE ParentId IN (${ids})`
   );
@@ -372,6 +386,7 @@ export async function getTabSettings(permSetIds) {
 
 // ── Dashboard cross-metadata ──────────────────────────────────────────────────
 export async function getDashboardsInFolder(folderId) {
+  if (!isSalesforceId(folderId)) return [];
   return soql(
     `SELECT Id, Title FROM Dashboard WHERE FolderId = '${folderId}' ORDER BY Title`
   ).catch(() => []);
@@ -452,7 +467,8 @@ export async function getDashboardReportRefs(dashboardId) {
   if (ids.size === 0) return [];
 
   // Resolve IDs to report names via SOQL
-  const idList = [...ids.keys()].map(id => `'${id}'`).join(',');
+  const idList = [...ids.keys()].filter(isSalesforceId).map(id => `'${id}'`).join(',');
+  if (!idList) return [...ids.keys()].map(id => ({ id, name: ids.get(id) }));
   const reports = await soql(`SELECT Id, Name FROM Report WHERE Id IN (${idList})`).catch(() => []);
   const nameMap = Object.fromEntries(reports.map(r => [r.Id, r.Name]));
 
@@ -461,10 +477,18 @@ export async function getDashboardReportRefs(dashboardId) {
 
 // ── Reports & Dashboards folder access ───────────────────────────────────────
 export async function getFolderAccess(userId) {
+  if (!isSalesforceId(userId)) return [];
+  // Failures below used to be swallowed and shown as "None"; record them so the UI can say why.
+  const warnings = [];
+  const safeSoql = (label, q) => soql(q).catch(e => {
+    warnings.push(`${label}: ${String(e?.message || e).slice(0, 200)}`);
+    return [];
+  });
+
   // Query Folder directly — filter to named folders only (system/personal folders have null Name).
   const folders = await soql(
     `SELECT Id, Name, Type FROM Folder WHERE Type IN ('Report', 'Dashboard') AND Name LIKE '_%' LIMIT 2000`
-  ).catch(() => []);
+  );
 
   if (!folders.length) return [];
 
@@ -472,20 +496,20 @@ export async function getFolderAccess(userId) {
   // ManageReports / ManageDashboards grants implicit Manage access to all folders
   // without creating FolderShare records — must be checked separately.
   const [userRec, groupMemberships] = await Promise.all([
-    soql(`SELECT UserRoleId, ProfileId FROM User WHERE Id = '${userId}'`).catch(() => []),
-    soql(`SELECT GroupId FROM GroupMember WHERE UserOrGroupId = '${userId}'`).catch(() => []),
+    safeSoql('User record', `SELECT UserRoleId, ProfileId FROM User WHERE Id = '${userId}'`),
+    safeSoql('Group memberships', `SELECT GroupId FROM GroupMember WHERE UserOrGroupId = '${userId}'`),
   ]);
 
   const profileId = userRec[0]?.ProfileId;
   const [profilePerms, psPerms] = await Promise.all([
     profileId
-      ? soql(`SELECT PermissionsModifyAllData, PermissionsManageReports, PermissionsManageDashboards FROM Profile WHERE Id = '${profileId}'`).catch(() => [])
+      ? safeSoql('Profile permissions', `SELECT PermissionsModifyAllData, PermissionsManageReportsInPubFolders, PermissionsManageDashbdsInPubFolders FROM Profile WHERE Id = '${profileId}'`)
       : Promise.resolve([]),
-    soql(
-      `SELECT PermissionsModifyAllData, PermissionsManageReports, PermissionsManageDashboards FROM PermissionSet ` +
+    safeSoql('Permission set permissions',
+      `SELECT PermissionsModifyAllData, PermissionsManageReportsInPubFolders, PermissionsManageDashbdsInPubFolders FROM PermissionSet ` +
       `WHERE IsOwnedByProfile = false AND Id IN ` +
       `(SELECT PermissionSetId FROM PermissionSetAssignment WHERE AssigneeId = '${userId}')`
-    ).catch(() => []),
+    ),
   ]);
 
   // ModifyAllData = System Admin bypass — overrides all folder sharing restrictions.
@@ -493,11 +517,11 @@ export async function getFolderAccess(userId) {
     profilePerms[0]?.PermissionsModifyAllData === true ||
     psPerms.some(p => p.PermissionsModifyAllData === true);
   const canManageReports = isAdmin ||
-    profilePerms[0]?.PermissionsManageReports === true ||
-    psPerms.some(p => p.PermissionsManageReports === true);
+    profilePerms[0]?.PermissionsManageReportsInPubFolders === true ||
+    psPerms.some(p => p.PermissionsManageReportsInPubFolders === true);
   const canManageDashboards = isAdmin ||
-    profilePerms[0]?.PermissionsManageDashboards === true ||
-    psPerms.some(p => p.PermissionsManageDashboards === true);
+    profilePerms[0]?.PermissionsManageDashbdsInPubFolders === true ||
+    psPerms.some(p => p.PermissionsManageDashbdsInPubFolders === true);
 
   const subjectIds = new Set([userId]);
   if (userRec[0]?.UserRoleId) subjectIds.add(userRec[0].UserRoleId);
@@ -506,6 +530,7 @@ export async function getFolderAccess(userId) {
 
   const ORDER = { Manage: 3, Edit: 2, View: 1 };
   const accessMap = {};
+  let shareUnavailable = false;
 
   // Process in chunks of 100 folder IDs to keep IN clauses manageable
   const CHUNK = 100;
@@ -522,17 +547,23 @@ export async function getFolderAccess(userId) {
         const next = ORDER[share.AccessLevel] || 1;
         if (next > cur) accessMap[share.FolderId] = share.AccessLevel;
       }
-    } catch {}
+    } catch (e) {
+      shareUnavailable = true;
+      warnings.push(`Folder sharing: ${String(e?.message || e).slice(0, 200)}`);
+    }
   }
 
-  return folders.map(f => {
+  const result = folders.map(f => {
     const explicit = accessMap[f.Id] || accessMap[f.Id?.substring(0, 15)];
     // System permissions grant implicit Manage on all folders of that type —
     // takes precedence over any lower explicit share level.
     if (f.Type === 'Report' && canManageReports) return { ...f, AccessLevel: 'Manage' };
     if (f.Type === 'Dashboard' && canManageDashboards) return { ...f, AccessLevel: 'Manage' };
-    return { ...f, AccessLevel: explicit || 'None' };
+    // If sharing couldn't be read, "no share found" does not mean "no access".
+    return { ...f, AccessLevel: explicit || (shareUnavailable ? 'Unknown' : 'None') };
   });
+  if (warnings.length) result.warnings = [...new Set(warnings)];
+  return result;
 }
 
 // ── Record types (profile-based, Tooling API) ─────────────────────────────────
